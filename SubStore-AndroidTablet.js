@@ -262,6 +262,11 @@ for (const proxy of produced) {
   if (proxy.domain_resolver && typeof proxy.domain_resolver.strategy === 'string') {
     proxy.domain_resolver.strategy = 'ipv4_only'
   }
+  // AI 服务默认走自建。仅为自建 VLESS 补齐 TCP 保活默认值，保留节点显式设置。
+  if (isCustom && proxy.type === 'vless' && !proxy.disable_tcp_keep_alive) {
+    if (proxy.tcp_keep_alive == null) proxy.tcp_keep_alive = '60s'
+    if (proxy.tcp_keep_alive_interval == null) proxy.tcp_keep_alive_interval = '15s'
+  }
   selected.push(proxy)
 }
 
