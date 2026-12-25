@@ -94,7 +94,7 @@ const regions = [
   { name: '香港', patterns: [/港|🇭🇰|hong[ -]?kong/i, /(?:^|[^A-Z])HK(?=$|[^A-Za-z])/] }
 ]
 
-// A 提供商节点进入国家 A 组并自动测速；B 提供商节点进入国家 B 手动选择组。
+// 未跳过证书验证的 A 节点进入国家 A 组自动测速，B 节点进入国家 B 手动选择组。
 // 例如 A-...美国... → 美国A（urltest），B-...Japan... → 日本B（selector）。
 const providers = [
   { prefix: 'A-', suffix: 'A', type: 'urltest' },
@@ -105,8 +105,9 @@ const providers = [
 // 只有这三个标签会被加入“自建”组；其他没有 A-/B- 前缀的节点都会忽略。
 const customTags = ['自建-VPS-WS', '自建-VPS-CFtunnel', '自建-VPS-直连']
 
-// groups 只记录实际识别到节点的国家/提供商组合；没有匹配节点时不创建空国家组。
+// 每个入选节点只属于一个国家组或一个手动备用组，不改变原始 TLS 参数。
 const groups = new Map()
+const backupTag = suffix => `⚠️ ${suffix} 备用（跳过证书验证）`
 
 // existingTags 用于防止订阅节点标签与模板已有标签冲突，也防止订阅内部重复标签。
 let existingTags
@@ -183,6 +184,9 @@ for (let index = 0; index < produced.length; index++) {
     addDiagnostic('TEMPLATE_TAG_CONFLICT', 'NODE_VALIDATE', index, tag, `与模板已有标签冲突；首次出现于模板 outbounds 索引=${templateIndex}`)
   }
 
+  if (isCustom && proxy.tls?.insecure === true) {
+    addDiagnostic('INSECURE_CUSTOM', 'NODE_VALIDATE', index, tag, '自建节点不能跳过证书验证')
+  }
   const issues = [
     ['type', fieldIssue(proxy, 'type', 'string', '字符串', value => typeof value === 'string', 'MISSING_TYPE', 'TYPE_TYPE', 'TYPE_VALUE')],
     ['server', fieldIssue(proxy, 'server', 'string', '非空字符串', value => typeof value === 'string' && value.trim().length > 0, 'MISSING_SERVER', 'SERVER_TYPE', 'SERVER_EMPTY')],
@@ -231,11 +235,13 @@ for (const proxy of produced) {
   }
   existingTags.add(tag)
 
-  // 自建节点稍后统一写入“自建”组；A/B 节点按地区及提供商编号加入对应组。
+  // 先按证书策略分组，再统一处理 DNS，风险节点也保留服务商解析策略。
   if (isCustom) {
     customMembers.push(tag)
   } else {
-    const groupTag = `${matchingRegions[0].name}${provider.suffix}`
+    const groupTag = proxy.tls?.insecure === true
+      ? backupTag(provider.suffix)
+      : `${matchingRegions[0].name}${provider.suffix}`
     if (!groups.has(groupTag)) groups.set(groupTag, [])
     groups.get(groupTag).push(tag)
   }
@@ -333,6 +339,41 @@ for (const outbound of config.outbounds) {
   outbound.outbounds = [...new Set([...outbound.outbounds, ...countryGroups])]
 }
 
+// 备用组只向漏网之鱼提供手动入口，不参与国家组、自动测速或敏感业务选择。
+const backupGroups = []
+for (const { suffix } of providers) {
+  const tag = backupTag(suffix)
+  const members = groups.get(tag)
+  if (!members?.length) continue
+  if (existingTags.has(tag)) throw new Error('模板中已有同名的证书风险备用组')
+  existingTags.add(tag)
+  backupGroups.push(tag)
+  dynamicGroups.push({ type: 'selector', tag, outbounds: members, default: members[0] })
+}
+if (backupGroups.length) {
+  const fallback = config.outbounds.filter(item => item.tag === '漏网之鱼')
+  if (fallback.length !== 1 || fallback[0].type !== 'selector' ||
+      !Array.isArray(fallback[0].outbounds) || fallback[0].default !== versionedPrimary[0].tag) {
+    throw new Error('缺少默认使用主代理的漏网之鱼，无法安全挂载备用组')
+  }
+  fallback[0].outbounds.push(...backupGroups)
+
+  // 阻止模板变更或节点 detour 让其他业务经中间组绕入备用路径。
+  const restricted = new Set(['GLOBAL', '漏网之鱼', ...backupGroups, ...backupGroups.flatMap(tag => groups.get(tag))])
+  for (const item of [...config.outbounds, ...dynamicGroups, ...selected]) {
+    if (backupGroups.includes(item.tag)) continue
+    if (restricted.has(item.detour)) throw new Error('出站 detour 不能指向备用组或其入口')
+    for (const member of item.outbounds ?? []) {
+      if (!restricted.has(member)) continue
+      const manual = (item.tag === 'GLOBAL' && member === '漏网之鱼') ||
+        (item.tag === '漏网之鱼' && backupGroups.includes(member))
+      if (!manual || item.type !== 'selector' || (item.default ?? item.outbounds[0]) === member) {
+        throw new Error('备用组只能通过漏网之鱼手动选择')
+      }
+    }
+  }
+}
+
 // 对应 Clash nameserver-policy：普通 DNS 查询命中 B 节点域名时也交给专用 DNS。
 // 出站自身的域名解析由上方 domain_resolver 指定；两台 DNS 不能作为一个出站的解析器数组。
 if (providerDomains.size) {
@@ -343,7 +384,7 @@ if (providerDomains.size) {
     { domain: [...providerDomains], action: 'route', server: 'dns-provider-1', disable_optimistic_cache: true }
   )
 }
-// 把动态国家组及筛选出的订阅节点追加到模板。
+// 把国家组、备用组及筛选出的订阅节点追加到模板。
 config.outbounds.push(...dynamicGroups, ...selected)
 // Sub-Store 读取被赋值回 $content 的文本作为本脚本输出。
 const skippedSummary = Object.entries(diagnosticStats.skipped).map(([reason, count]) => `${reason}:${count}`).join(',') || '无'
