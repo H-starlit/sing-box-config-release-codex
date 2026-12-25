@@ -33,7 +33,7 @@ function formatDiagnostics(errors, stats) {
   const skipped = Object.entries(stats.skipped).map(([reason, count]) => `${reason}:${count}`).join(',') || '无'
   const regions = Object.entries(stats.regions).map(([region, count]) => `${region}:${count}`).join(',')
   const distribution = Object.entries(counts).map(([code, count]) => `${code}:${count}`).join(',')
-  return `SubStore 生成失败：平台=${diagnosticPlatform} 组合订阅=${collectionName} 总节点=${stats.total} A/B=${stats.ab} 自建=${stats.custom} 地区节点={${regions}} 正常跳过={${skipped}} 异常=${errors.length} 错误分布={${distribution}}${omitted ? `（另有 ${omitted} 条详情省略）` : ''}\n${details.join('\n')}`
+  return `SubStore 生成失败：平台=${diagnosticPlatform} 组合订阅=${collectionName} 总节点=${stats.total} B=${stats.b} 自建=${stats.custom} 地区节点={${regions}} 正常跳过={${skipped}} 异常=${errors.length} 错误分布={${distribution}}${omitted ? `（另有 ${omitted} 条详情省略）` : ''}\n${details.join('\n')}`
 }
 
 // 优先使用当前文件脚本收到的主内容；若没有主内容，则取文件列表的第一个文件。
@@ -79,11 +79,11 @@ if (!Array.isArray(produced) || produced.length === 0) {
   throw new Error(`平台=${diagnosticPlatform} 阶段=COLLECTION_FETCH 组合订阅=${collectionName} 返回数据无效（预期=非空数组，实际类型=${actualType(produced)}，节点数=${Array.isArray(produced) ? produced.length : '不可用'}）`)
 }
 
-// 地区识别规则。节点标签去掉开头的 A- 或 B- 后，用这里的关键词判断地区。
+// 地区识别规则。节点标签去掉开头的 B- 后，用这里的关键词判断地区。
 // 每个地区配置两类正则：
 // 1. 中文地名、旗帜或英文全称（忽略大小写）；
 // 2. 独立的大写地区代码（大小写敏感），代码前不能紧邻大写字母，后面须为
-//    字符串结尾、非字母字符或数字。这样可匹配 A-mitceUS-1TCP 中的 US，
+//    字符串结尾、非字母字符或数字。这样可匹配 B-US-1TCP 中的 US，
 //    同时避免把 UKR 中的 KR 误识别成韩国。
 const regions = [
   { name: '美国', patterns: [/美|🇺🇸|united[ -]?states/i, /(?:^|[^A-Z])USA?(?=$|[^A-Za-z])/] },
@@ -94,20 +94,13 @@ const regions = [
   { name: '香港', patterns: [/港|🇭🇰|hong[ -]?kong/i, /(?:^|[^A-Z])HK(?=$|[^A-Za-z])/] }
 ]
 
-// 未跳过证书验证的 A 节点进入国家 A 组自动测速，B 节点进入国家 B 手动选择组。
-// 例如 A-...美国... → 美国A（urltest），B-...Japan... → 日本B（selector）。
-const providers = [
-  { prefix: 'A-', suffix: 'A', type: 'urltest' },
-  { prefix: 'B-', suffix: 'B', type: 'selector' }
-]
-
-// 组合订阅中预期存在的三个自建节点标签。
-// 只有这三个标签会被加入“自建”组；其他没有 A-/B- 前缀的节点都会忽略。
+// 只接收 B 与三个固定自建标签。旧组合中已作废的 A 在两轮校验前均跳过。
+const isProviderNode = tag => tag.startsWith('B-')
 const customTags = ['自建-VPS-WS', '自建-VPS-CFtunnel', '自建-VPS-直连']
 
 // 每个入选节点只属于一个国家组或一个手动备用组，不改变原始 TLS 参数。
 const groups = new Map()
-const backupTag = suffix => `⚠️ ${suffix} 备用（跳过证书验证）`
+const backupTag = '⚠️ B 备用（跳过证书验证）'
 
 // existingTags 用于防止订阅节点标签与模板已有标签冲突，也防止订阅内部重复标签。
 let existingTags
@@ -134,7 +127,7 @@ config.outbounds.forEach((outbound, index) => {
 const firstSubscriptionTagIndex = new Map()
 const diagnosticStats = {
   total: produced.length,
-  ab: 0,
+  b: 0,
   custom: 0,
   regions: Object.fromEntries(regions.map(region => [region.name, 0])),
   skipped: {}
@@ -151,17 +144,12 @@ for (let index = 0; index < produced.length; index++) {
     continue
   }
   const isCustom = customTags.includes(tag)
-  if (!isCustom && !/^[AB]-/.test(tag)) {
-    incrementSkip('非 A/B 且非自建节点')
+  if (!isCustom && !isProviderNode(tag)) {
+    incrementSkip('非 B 且非自建节点')
     continue
   }
   if (isCustom) diagnosticStats.custom++
-  else diagnosticStats.ab++
-  const provider = isCustom ? null : providers.find(item => tag.startsWith(item.prefix))
-  if (!isCustom && !provider) {
-    incrementSkip('未知提供商前缀（沿用原规则跳过）')
-    continue
-  }
+  else diagnosticStats.b++
   const country = isCustom ? '' : tag.slice(2)
   const matchingRegions = isCustom ? [] : regions.filter(region => region.patterns.some(pattern => pattern.test(country)))
   if (!isCustom && matchingRegions.length === 0) {
@@ -208,13 +196,10 @@ for (const proxy of produced) {
   // 无标签的返回项无法稳定引用，忽略它。
   if (typeof tag !== 'string') continue
 
-  // 自建节点按明确标签识别；普通订阅节点只接收 A- 或 B- 前缀。
   const isCustom = customTags.includes(tag)
-  if (!isCustom && !/^[AB]-/.test(tag)) continue
-  const provider = isCustom ? null : providers.find(item => tag.startsWith(item.prefix))
-  if (!isCustom && !provider) continue
+  if (!isCustom && !isProviderNode(tag)) continue
 
-  // 地区关键词只检查提供商前缀之后的文字，避免 A-/B- 本身参与地区匹配。
+  // 地区关键词只检查 B 前缀之后的文字。
   const country = isCustom ? '' : tag.slice(2)
   const matchingRegions = isCustom ? [] : regions.filter(region => region.patterns.some(pattern => pattern.test(country)))
 
@@ -222,7 +207,7 @@ for (const proxy of produced) {
   if (matchingRegions.length > 1) {
     throw new Error('节点名称同时匹配多个地区，请调整地区标记')
   }
-  // 只导入能从当前识别表确定国家的 A/B 节点；未识别国家不会被错误塞进其他国家组。
+  // 只导入能从当前识别表确定国家的 B 节点；未识别国家不会被错误塞进其他国家组。
   if (!isCustom && matchingRegions.length === 0) continue
 
   // 订阅节点必须具备核心出站类型、服务器地址和有效端口；核心 `check`
@@ -239,9 +224,7 @@ for (const proxy of produced) {
   if (isCustom) {
     customMembers.push(tag)
   } else {
-    const groupTag = proxy.tls?.insecure === true
-      ? backupTag(provider.suffix)
-      : `${matchingRegions[0].name}${provider.suffix}`
+    const groupTag = proxy.tls?.insecure === true ? backupTag : `${matchingRegions[0].name}B`
     if (!groups.has(groupTag)) groups.set(groupTag, [])
     groups.get(groupTag).push(tag)
   }
@@ -252,7 +235,7 @@ for (const proxy of produced) {
   const isIPv4 = typeof server === 'string' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(server)
   const isIPv6 = typeof server === 'string' && server.includes(':')
   // Clash 原配置关闭 IPv6；B 节点仅取 IPv4，并跳过模板长达三天的乐观缓存。
-  if (provider?.prefix === 'B-' && !isIPv4 && !isIPv6) {
+  if (isProviderNode(tag) && !isIPv4 && !isIPv6) {
     if (!config.dns?.servers?.some(item => item.tag === 'dns-provider-1') ||
         !config.dns?.servers?.some(item => item.tag === 'dns-provider-2')) {
       throw new Error('模板缺少服务商 DNS，请更新对应平台的配置模板')
@@ -276,7 +259,7 @@ for (const proxy of produced) {
   selected.push(proxy)
 }
 
-// 三个固定标签都必须存在。即使只剩 A/B 节点，也不能让 AI 服务沿用模板的直连占位。
+// 三个固定标签都必须存在。即使只剩 B 节点，也不能让 AI 服务沿用模板的直连占位。
 const missingCustom = customTags.filter(tag => !customMembers.includes(tag))
 if (missingCustom.length) {
   throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：组合订阅中的三个自建节点不完整，缺少 ${missingCustom.length} 个，拒绝生成配置`)
@@ -293,34 +276,22 @@ customGroup.outbounds = [...customTags]
 if (customGroup.type === 'selector') customGroup.default = customTags[0]
 else delete customGroup.default
 
-// 按地区顺序创建实际有成员的 A/B 组，保持不同订阅提供商的节点分开。
+// 普通 B 地区组和风险备用组均只能手动选择。
+function addSelector(tag, members) {
+  if (existingTags.has(tag)) {
+    const index = firstTemplateTagIndex.get(tag)
+    throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中已有同名出站，无法创建选择组；tag=${safeTag(tag)}，模板首次位置=outbounds[${index}]`)
+  }
+  existingTags.add(tag)
+  dynamicGroups.push({ type: 'selector', tag, outbounds: members, default: members[0] })
+}
 const countryGroups = []
 for (const region of regions) {
-  for (const provider of providers) {
-    const tag = `${region.name}${provider.suffix}`
-    const members = groups.get(tag)
-    if (!members?.length) continue
-    if (existingTags.has(tag)) {
-      const index = firstTemplateTagIndex.get(tag)
-      throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中已有同名出站，无法创建国家组；tag=${safeTag(tag)}，模板首次位置=outbounds[${index}]`)
-    }
-    existingTags.add(tag)
-    countryGroups.push(tag)
-    if (provider.type === 'urltest') {
-      dynamicGroups.push({
-        type: 'urltest',
-        tag,
-        outbounds: members,
-        url: 'https://www.google.com/generate_204',
-        interval: '8m',
-        tolerance: 50,
-        idle_timeout: '15m',
-        interrupt_exist_connections: false
-      })
-    } else {
-      dynamicGroups.push({ type: 'selector', tag, outbounds: members, default: members[0] })
-    }
-  }
+  const tag = `${region.name}B`
+  const members = groups.get(tag)
+  if (!members?.length) continue
+  addSelector(tag, members)
+  countryGroups.push(tag)
 }
 
 // 将实际创建的国家组加入可选择的业务策略；规则集下载组保持只含用户指定的三个成员。
@@ -340,33 +311,25 @@ for (const outbound of config.outbounds) {
 }
 
 // 备用组只向漏网之鱼提供手动入口，不参与国家组、自动测速或敏感业务选择。
-const backupGroups = []
-for (const { suffix } of providers) {
-  const tag = backupTag(suffix)
-  const members = groups.get(tag)
-  if (!members?.length) continue
-  if (existingTags.has(tag)) throw new Error('模板中已有同名的证书风险备用组')
-  existingTags.add(tag)
-  backupGroups.push(tag)
-  dynamicGroups.push({ type: 'selector', tag, outbounds: members, default: members[0] })
-}
-if (backupGroups.length) {
+const backupMembers = groups.get(backupTag)
+if (backupMembers?.length) {
+  addSelector(backupTag, backupMembers)
   const fallback = config.outbounds.filter(item => item.tag === '漏网之鱼')
   if (fallback.length !== 1 || fallback[0].type !== 'selector' ||
       !Array.isArray(fallback[0].outbounds) || fallback[0].default !== versionedPrimary[0].tag) {
     throw new Error('缺少默认使用主代理的漏网之鱼，无法安全挂载备用组')
   }
-  fallback[0].outbounds.push(...backupGroups)
+  fallback[0].outbounds.push(backupTag)
 
   // 阻止模板变更或节点 detour 让其他业务经中间组绕入备用路径。
-  const restricted = new Set(['GLOBAL', '漏网之鱼', ...backupGroups, ...backupGroups.flatMap(tag => groups.get(tag))])
+  const restricted = new Set(['GLOBAL', '漏网之鱼', backupTag, ...backupMembers])
   for (const item of [...config.outbounds, ...dynamicGroups, ...selected]) {
-    if (backupGroups.includes(item.tag)) continue
+    if (item.tag === backupTag) continue
     if (restricted.has(item.detour)) throw new Error('出站 detour 不能指向备用组或其入口')
     for (const member of item.outbounds ?? []) {
       if (!restricted.has(member)) continue
       const manual = (item.tag === 'GLOBAL' && member === '漏网之鱼') ||
-        (item.tag === '漏网之鱼' && backupGroups.includes(member))
+        (item.tag === '漏网之鱼' && member === backupTag)
       if (!manual || item.type !== 'selector' || (item.default ?? item.outbounds[0]) === member) {
         throw new Error('备用组只能通过漏网之鱼手动选择')
       }
@@ -386,6 +349,13 @@ if (providerDomains.size) {
 }
 // 把国家组、备用组及筛选出的订阅节点追加到模板。
 config.outbounds.push(...dynamicGroups, ...selected)
+// 模板残留或其它节点的 detour 也不能把已停用的 A 带回成品。
+const retired = tag => typeof tag === 'string' && (tag.startsWith('A-') ||
+  tag === '⚠️ A 备用（跳过证书验证）' ||
+  regions.some(region => tag === region.name + 'A' || tag === region.name + '1'))
+if (config.outbounds.some(item => [item.tag, item.default, item.detour, ...(item.outbounds ?? [])].some(retired))) {
+  throw new Error('仍有出站引用已停用的 A 服务商，请更新模板或检查 B 与自建节点的 detour')
+}
 // Sub-Store 读取被赋值回 $content 的文本作为本脚本输出。
 const skippedSummary = Object.entries(diagnosticStats.skipped).map(([reason, count]) => `${reason}:${count}`).join(',') || '无'
 const regionSummary = Object.entries(diagnosticStats.regions).map(([region, count]) => `${region}:${count}`).join(',')
@@ -396,5 +366,5 @@ try {
 }
 if (typeof console !== 'undefined' && typeof console.info === 'function') {
   // 成功日志只含汇总计数和筛选跳过原因，不序列化任何节点字段。
-  console.info(`[SubStore诊断] 平台=${diagnosticPlatform} 阶段=完成 组合订阅=${collectionName} 总节点=${diagnosticStats.total} A/B=${diagnosticStats.ab} 自建=${diagnosticStats.custom} 地区节点={${regionSummary}} 正常跳过={${skippedSummary}}`)
+  console.info(`[SubStore诊断] 平台=${diagnosticPlatform} 阶段=完成 组合订阅=${collectionName} 总节点=${diagnosticStats.total} B=${diagnosticStats.b} 自建=${diagnosticStats.custom} 地区节点={${regionSummary}} 正常跳过={${skippedSummary}}`)
 }
