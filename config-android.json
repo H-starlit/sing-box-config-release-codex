@@ -221,7 +221,7 @@
           "geosite-github"
         ],
         "action": "route",
-        "outbound": "主代理v6.38"
+        "outbound": "主代理v6.39"
       },
       {
         "rule_set": [
@@ -353,7 +353,7 @@
           "enabled": true,
           "server_name": "cloudflare-dns.com"
         },
-        "detour": "主代理v6.38"
+        "detour": "主代理v6.39"
       },
       {
         "type": "https",
@@ -364,7 +364,7 @@
           "enabled": true,
           "server_name": "cloudflare-dns.com"
         },
-        "detour": "主代理v6.38"
+        "detour": "主代理v6.39"
       },
       {
         "type": "https",
@@ -375,7 +375,7 @@
           "enabled": true,
           "server_name": "dns.google"
         },
-        "detour": "主代理v6.38"
+        "detour": "主代理v6.39"
       },
       {
         "type": "https",
@@ -386,7 +386,7 @@
           "enabled": true,
           "server_name": "dns.google"
         },
-        "detour": "主代理v6.38"
+        "detour": "主代理v6.39"
       },
       {
         "type": "local",
@@ -694,7 +694,7 @@
   },
   "log": {
     "disabled": false,
-    "level": "info",
+    "level": "warn",
     "output": "boxlog.log",
     "timestamp": true
   },
@@ -703,7 +703,7 @@
       "type": "selector",
       "tag": "GLOBAL",
       "outbounds": [
-        "主代理v6.38",
+        "主代理v6.39",
         "漏网之鱼",
         "AI服务",
         "哔哩哔哩",
@@ -712,11 +712,11 @@
         "自建",
         "直连"
       ],
-      "default": "主代理v6.38"
+      "default": "主代理v6.39"
     },
     {
       "type": "selector",
-      "tag": "主代理v6.38",
+      "tag": "主代理v6.39",
       "outbounds": [
         "直连",
         "自建"
@@ -728,7 +728,7 @@
       "tag": "华硕",
       "outbounds": [
         "直连",
-        "主代理v6.38"
+        "主代理v6.39"
       ],
       "default": "直连"
     },
@@ -737,7 +737,7 @@
       "tag": "哔哩哔哩",
       "outbounds": [
         "直连",
-        "主代理v6.38"
+        "主代理v6.39"
       ],
       "default": "直连"
     },
@@ -745,17 +745,17 @@
       "type": "selector",
       "tag": "漏网之鱼",
       "outbounds": [
-        "主代理v6.38",
+        "主代理v6.39",
         "直连"
       ],
-      "default": "主代理v6.38"
+      "default": "主代理v6.39"
     },
     {
       "type": "selector",
       "tag": "AI服务",
       "outbounds": [
         "直连",
-        "主代理v6.38",
+        "主代理v6.39",
         "自建"
       ],
       "default": "自建"
@@ -780,7 +780,7 @@
       "type": "selector",
       "tag": "规则集下载",
       "outbounds": [
-        "主代理v6.38",
+        "主代理v6.39",
         "直连",
         "自建"
       ],
@@ -791,10 +791,10 @@
       "tag": "Telegram",
       "outbounds": [
         "直连",
-        "主代理v6.38",
+        "主代理v6.39",
         "自建"
       ],
-      "default": "主代理v6.38"
+      "default": "主代理v6.39"
     }
   ]
 }
