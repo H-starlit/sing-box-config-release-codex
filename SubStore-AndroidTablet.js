@@ -188,7 +188,8 @@ for (let index = 0; index < produced.length; index++) {
 }
 if (validationErrors.length) throw new Error(formatDiagnostics(validationErrors, diagnosticStats))
 
-// 只记录已导入的 B 节点域名；私有域名只进入用户生成的配置，不写入公开模板。
+// 节点域名只进入最终成品。
+const customDomains = new Set()
 const providerDomains = new Set()
 // 逐个处理 Sub-Store 返回的 sing-box 出站。
 for (const proxy of produced) {
@@ -229,22 +230,13 @@ for (const proxy of produced) {
     groups.get(groupTag).push(tag)
   }
 
-  // B- 服务商的域名节点使用专用解析器；其他域名节点无自带解析器时补上 dns-ali。
-  // IPv4 地址和包含冒号的 IPv6 地址无需域名解析，不修改已有解析器。
+  // B 使用专用组。自建仅补默认解析器，保留自带策略，不处理 IP 字面量。
   const server = proxy.server
-  const isIPv4 = typeof server === 'string' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(server)
-  const isIPv6 = typeof server === 'string' && server.includes(':')
-  // Clash 原配置关闭 IPv6；B 节点仅取 IPv4，并跳过模板长达三天的乐观缓存。
-  if (isProviderNode(tag) && !isIPv4 && !isIPv6) {
-    if (!config.dns?.servers?.some(item => item.tag === 'dns-provider-1') ||
-        !config.dns?.servers?.some(item => item.tag === 'dns-provider-2')) {
-      throw new Error('模板缺少服务商 DNS，请更新对应平台的配置模板')
-    }
-    proxy.domain_resolver = { server: 'dns-provider-1', strategy: 'ipv4_only', disable_optimistic_cache: true }
-    providerDomains.add(server.toLowerCase().replace(/\.$/, ''))
-  } else if (typeof server === 'string' && server && !isIPv4 && !isIPv6 && !proxy.domain_resolver) {
-    // 节点地址过期后同步刷新，避免换址后的首次拨号继续使用旧 IP。
-    proxy.domain_resolver = { server: 'dns-ali', strategy: 'ipv4_only', disable_optimistic_cache: true }
+  const isIP = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(server) || server.includes(':')
+  if (!isIP && (!isCustom || !proxy.domain_resolver || proxy.domain_resolver.server === 'dns-node-bootstrap')) {
+    const domains = isCustom ? customDomains : providerDomains
+    domains.add(server.toLowerCase().replace(/\.$/, ''))
+    proxy.domain_resolver = { server: 'dns-node-bootstrap', strategy: 'ipv4_only', timeout: '9s', disable_optimistic_cache: true }
   }
   // IP-01: 用户要求所有订阅域名节点仅使用 IPv4；尊重显式 DNS server/
   // disable_optimistic_cache 字段，仅规范其地址族选择策略。
@@ -267,14 +259,16 @@ if (missingCustom.length) {
 const customGroups = config.outbounds.filter(outbound => outbound && outbound.tag === '自建')
 const customGroup = customGroups[0]
 // 自建组须唯一且仍为模板的直连占位，校验通过后全部替换。
-if (customGroups.length !== 1 || !['selector', 'urltest'].includes(customGroup.type) ||
+if (customGroups.length !== 1 || customGroup.type !== 'selector' ||
     !Array.isArray(customGroup.outbounds) || customGroup.outbounds.length !== 1 || customGroup.outbounds[0] !== '直连') {
   const actual = customGroups.map(item => `type=${actualType(item.type)},成员数=${Array.isArray(item.outbounds) ? item.outbounds.length : actualType(item.outbounds)}`).join(';') || '未找到'
-  throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中的自建组不是预期的 selector/urltest 直连占位；匹配数=${customGroups.length}，实际摘要=${actual}`)
+  throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中的自建组不是预期的 selector 直连占位；匹配数=${customGroups.length}，实际摘要=${actual}`)
 }
-customGroup.outbounds = [...customTags]
-if (customGroup.type === 'selector') customGroup.default = customTags[0]
-else delete customGroup.default
+const autoTag = '自建自动'
+if (existingTags.has(autoTag)) throw new Error('模板中已有自建自动，请使用未合成的模板')
+existingTags.add(autoTag)
+customGroup.outbounds = [...customTags, autoTag]
+customGroup.default = customTags[0]
 
 // 普通 B 地区组和风险备用组均只能手动选择。
 function addSelector(tag, members) {
@@ -310,7 +304,7 @@ for (const outbound of config.outbounds) {
   outbound.outbounds = [...new Set([...outbound.outbounds, ...countryGroups])]
 }
 
-// 备用组只向漏网之鱼提供手动入口，不参与国家组、自动测速或敏感业务选择。
+// 备用仅在主代理和漏网之鱼末尾供手动选择。跟随主代理的业务会继承用户的选择。
 const backupMembers = groups.get(backupTag)
 if (backupMembers?.length) {
   addSelector(backupTag, backupMembers)
@@ -319,33 +313,92 @@ if (backupMembers?.length) {
       !Array.isArray(fallback[0].outbounds) || fallback[0].default !== versionedPrimary[0].tag) {
     throw new Error('缺少默认使用主代理的漏网之鱼，无法安全挂载备用组')
   }
-  fallback[0].outbounds.push(backupTag)
+  const primary = versionedPrimary[0]
+  for (const entry of [primary, fallback[0]]) {
+    if (entry.outbounds.includes(backupTag)) throw new Error('模板中已有备用组入口')
+    entry.outbounds.push(backupTag)
+  }
 
   // 阻止模板变更或节点 detour 让其他业务经中间组绕入备用路径。
   const restricted = new Set(['GLOBAL', '漏网之鱼', backupTag, ...backupMembers])
   for (const item of [...config.outbounds, ...dynamicGroups, ...selected]) {
     if (item.tag === backupTag) continue
-    if (restricted.has(item.detour)) throw new Error('出站 detour 不能指向备用组或其入口')
+    if (restricted.has(item.detour) || item.detour === primary.tag) throw new Error('出站 detour 不能指向备用组或其入口')
     for (const member of item.outbounds ?? []) {
       if (!restricted.has(member)) continue
       const manual = (item.tag === 'GLOBAL' && member === '漏网之鱼') ||
-        (item.tag === '漏网之鱼' && member === backupTag)
+        ((item === primary || item === fallback[0]) && member === backupTag)
       if (!manual || item.type !== 'selector' || (item.default ?? item.outbounds[0]) === member) {
-        throw new Error('备用组只能通过漏网之鱼手动选择')
+        throw new Error('备用组只能通过主代理或漏网之鱼手动选择')
       }
     }
   }
 }
 
-// 对应 Clash nameserver-policy：普通 DNS 查询命中 B 节点域名时也交给专用 DNS。
-// 出站自身的域名解析由上方 domain_resolver 指定；两台 DNS 不能作为一个出站的解析器数组。
-if (providerDomains.size) {
-  if (!Array.isArray(config.dns?.rules)) throw new Error('模板缺少 DNS 规则数组')
-  config.dns.rules.unshift(
-    // AAAA 返回空的成功响应，对应原配置关闭 IPv6 DNS。
-    { domain: [...providerDomains], query_type: 'AAAA', action: 'predefined', rcode: 'NOERROR' },
-    { domain: [...providerDomains], action: 'route', server: 'dns-provider-1', disable_optimistic_cache: true }
-  )
+// 仅从“自建”手选启用。保留原三条手动线路和默认项，限制频繁切换。
+dynamicGroups.push({
+  type: 'urltest', tag: autoTag, outbounds: [...customTags],
+  url: 'https://www.gstatic.com/generate_204', interval: '3m', tolerance: 80,
+  idle_timeout: '15m', interrupt_exist_connections: false
+})
+
+// 指定 domain_resolver 后核心直接查单个 transport。通过仅本机的 TCP 入站
+// 重新进入 DNS 规则，在同一次拨号中依次尝试直连 DoH，不依赖主代理。
+if (providerDomains.size || customDomains.size) {
+  const inbound = ['node-dns-in']
+  const loop = '127.0.0.1'
+  const port = 41053
+  const first = config.dns?.rules?.[0]
+  const reject = config.route?.rules?.[0]
+  if (first?.query_type !== 'AAAA' || first.action !== 'predefined' || first.rcode !== 'NOERROR' ||
+      reject?.ip_version !== 6 || reject.action !== 'reject' ||
+      !Array.isArray(config.inbounds) || !Array.isArray(config.dns.servers) ||
+      config.inbounds.some(x => x.tag === inbound[0] || x.listen_port === port) ||
+      config.dns.servers.some(x => x.tag?.startsWith('dns-node-'))) {
+    throw new Error('节点解析入口冲突或模板过旧，请更新配置模板')
+  }
+  config.inbounds.push({ type: 'direct', tag: inbound[0], listen: loop, listen_port: port, network: 'tcp' })
+  config.route.rules.splice(1, 0, { inbound, action: 'hijack-dns' })
+  config.dns.servers.push({ type: 'tcp', tag: 'dns-node-bootstrap', server: loop, server_port: port })
+  const rules = []
+  function addChain(match, servers) {
+    for (const server of servers) {
+      const upstream = config.dns.servers.find(item => item.tag === server)
+      if (upstream?.type !== 'https' || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(upstream.server) ||
+          upstream.detour || !upstream.tls?.enabled || upstream.tls.insecure) {
+        throw new Error('节点引导解析需要三台 B 专用或两台自建直连加密 DNS，且必须验证证书')
+      }
+      const tag = 'node-' + server
+      rules.push(
+        { ...match, action: 'evaluate', server, tag, timeout: '2500ms', disable_optimistic_cache: true, remove_client_subnet: true },
+        { match_response: tag, response_rcode: 'NOERROR', ip_cidr: ['0.0.0.0/0'], action: 'respond' }
+      )
+    }
+    if (!match.inbound) {
+      // 拨号不能使用无地址的答案。普通 B 查询则在后备也无地址时保留首选的原始否定应答和 SOA。
+      rules.push({ ...match, inbound, action: 'predefined', rcode: 'SERVFAIL' })
+      rules.push({ match_response: 'node-dns-provider-1', action: 'respond' })
+    }
+    // 失败也在此终止，禁止落到普通网站 DNS。
+    rules.push({ ...match, action: 'predefined', rcode: 'SERVFAIL' })
+  }
+  if (providerDomains.size) {
+    addChain({ domain: [...providerDomains], query_type: 'A' }, ['dns-provider-1', 'dns-provider-2', 'dns-provider-3'])
+  }
+  if (customDomains.size) {
+    for (const [tag, server, server_name] of [
+      ['dns-node-ali', '223.5.5.5', 'dns.alidns.com'], ['dns-node-tencent', '1.12.12.12', 'doh.pub']
+    ]) {
+      config.dns.servers.push({ type: 'https', tag, server, path: '/dns-query', tls: { enabled: true, server_name } })
+    }
+    addChain({ inbound, domain: [...customDomains], query_type: 'A' }, ['dns-node-ali', 'dns-node-tencent'])
+  }
+  rules.push({ inbound, action: 'predefined', rcode: 'REFUSED' })
+  // AAAA 已由首条规则本地空答。其他普通 B 查询仍保持专用解析。
+  if (providerDomains.size) {
+    rules.push({ domain: [...providerDomains], action: 'route', server: 'dns-provider-1', disable_optimistic_cache: true })
+  }
+  config.dns.rules.splice(1, 0, ...rules)
 }
 // 把国家组、备用组及筛选出的订阅节点追加到模板。
 config.outbounds.push(...dynamicGroups, ...selected)
