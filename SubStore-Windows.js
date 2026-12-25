@@ -270,23 +270,24 @@ for (const proxy of produced) {
   selected.push(proxy)
 }
 
-// 组合订阅若提供了任意自建节点，则要求三个预期标签必须齐全，以免“自建”组被部分更新。
-if (customMembers.length) {
-  if (customMembers.length !== customTags.length) {
-    const missing = customTags.filter(tag => !customMembers.includes(tag)).map(safeTag).join(', ')
-    throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：组合订阅中的三个自建节点不完整；缺少标签=${missing}`)
-  }
-  const group = config.outbounds.filter(outbound => outbound && outbound.tag === '自建')
-  // 模板中的自建组须唯一、类型须支持节点列表，且保留直连占位。
-  if (group.length !== 1 || !['selector', 'urltest'].includes(group[0].type) || group[0].outbounds?.length !== 1 || group[0].outbounds[0] !== '直连') {
-    const actual = group.map(item => `type=${actualType(item.type)},成员数=${Array.isArray(item.outbounds) ? item.outbounds.length : actualType(item.outbounds)}`).join(';') || '未找到'
-    throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中的自建组不是预期的 selector/urltest 直连占位；匹配数=${group.length}，实际摘要=${actual}`)
-  }
-  // selector 有手动默认成员；urltest 自动测速，不使用 default 字段。
-  group[0].outbounds = customTags.filter(tag => customMembers.includes(tag))
-  if (group[0].type === 'selector') group[0].default = group[0].outbounds[0]
-  else delete group[0].default
-}// 按地区顺序创建实际有成员的 A/B 组，保持不同订阅提供商的节点分开。
+// 三个固定标签都必须存在。即使只剩 A/B 节点，也不能让 AI 服务沿用模板的直连占位。
+const missingCustom = customTags.filter(tag => !customMembers.includes(tag))
+if (missingCustom.length) {
+  throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：组合订阅中的三个自建节点不完整，缺少 ${missingCustom.length} 个，拒绝生成配置`)
+}
+const customGroups = config.outbounds.filter(outbound => outbound && outbound.tag === '自建')
+const customGroup = customGroups[0]
+// 自建组须唯一且仍为模板的直连占位，校验通过后全部替换。
+if (customGroups.length !== 1 || !['selector', 'urltest'].includes(customGroup.type) ||
+    !Array.isArray(customGroup.outbounds) || customGroup.outbounds.length !== 1 || customGroup.outbounds[0] !== '直连') {
+  const actual = customGroups.map(item => `type=${actualType(item.type)},成员数=${Array.isArray(item.outbounds) ? item.outbounds.length : actualType(item.outbounds)}`).join(';') || '未找到'
+  throw new Error(`平台=${diagnosticPlatform} 阶段=GROUP_BUILD：模板中的自建组不是预期的 selector/urltest 直连占位；匹配数=${customGroups.length}，实际摘要=${actual}`)
+}
+customGroup.outbounds = [...customTags]
+if (customGroup.type === 'selector') customGroup.default = customTags[0]
+else delete customGroup.default
+
+// 按地区顺序创建实际有成员的 A/B 组，保持不同订阅提供商的节点分开。
 const countryGroups = []
 for (const region of regions) {
   for (const provider of providers) {
