@@ -227,7 +227,7 @@
           "mixed-main-proxy-in"
         ],
         "action": "route",
-        "outbound": "主代理v6.39"
+        "outbound": "主代理v6.40"
       },
       {
         "inbound": [
@@ -245,6 +245,18 @@
         "clash_mode": "Global",
         "action": "route",
         "outbound": "GLOBAL"
+      },
+      {
+        "inbound": [
+          "mixed-in"
+        ],
+        "ip_cidr": [
+          "10.0.0.0/8",
+          "172.16.0.0/12",
+          "192.168.0.0/16"
+        ],
+        "action": "route",
+        "outbound": "直连"
       },
       {
         "action": "sniff",
@@ -304,14 +316,14 @@
           "geosite-google"
         ],
         "action": "route",
-        "outbound": "主代理v6.39"
+        "outbound": "主代理v6.40"
       },
       {
         "rule_set": [
           "geosite-github"
         ],
         "action": "route",
-        "outbound": "主代理v6.39"
+        "outbound": "主代理v6.40"
       },
       {
         "rule_set": [
@@ -412,16 +424,6 @@
         "server": "223.5.5.5"
       },
       {
-        "type": "udp",
-        "tag": "dns-sh-mobile",
-        "server": "211.136.150.66"
-      },
-      {
-        "type": "udp",
-        "tag": "dns-sh-telecom",
-        "server": "202.96.209.5"
-      },
-      {
         "type": "https",
         "tag": "dns-tencent",
         "server": "119.29.29.29",
@@ -433,6 +435,28 @@
       },
       {
         "type": "https",
+        "tag": "dns-ai-cf",
+        "server": "1.1.1.1",
+        "path": "/dns-query",
+        "tls": {
+          "enabled": true,
+          "server_name": "cloudflare-dns.com"
+        },
+        "detour": "AI服务"
+      },
+      {
+        "type": "https",
+        "tag": "dns-ai-google",
+        "server": "8.8.8.8",
+        "path": "/dns-query",
+        "tls": {
+          "enabled": true,
+          "server_name": "dns.google"
+        },
+        "detour": "AI服务"
+      },
+      {
+        "type": "https",
         "tag": "dns-cf-1",
         "server": "1.1.1.1",
         "path": "/dns-query",
@@ -440,18 +464,7 @@
           "enabled": true,
           "server_name": "cloudflare-dns.com"
         },
-        "detour": "主代理v6.39"
-      },
-      {
-        "type": "https",
-        "tag": "dns-cf-2",
-        "server": "1.0.0.1",
-        "path": "/dns-query",
-        "tls": {
-          "enabled": true,
-          "server_name": "cloudflare-dns.com"
-        },
-        "detour": "主代理v6.39"
+        "detour": "主代理v6.40"
       },
       {
         "type": "https",
@@ -462,18 +475,7 @@
           "enabled": true,
           "server_name": "dns.google"
         },
-        "detour": "主代理v6.39"
-      },
-      {
-        "type": "https",
-        "tag": "dns-google-2",
-        "server": "8.8.4.4",
-        "path": "/dns-query",
-        "tls": {
-          "enabled": true,
-          "server_name": "dns.google"
-        },
-        "detour": "主代理v6.39"
+        "detour": "主代理v6.40"
       },
       {
         "type": "local",
@@ -492,6 +494,66 @@
         ],
         "action": "route",
         "server": "dns-tailscale"
+      },
+      {
+        "rule_set": [
+          "geosite-openai",
+          "geosite-anthropic",
+          "geosite-xai",
+          "geosite-google-gemini"
+        ],
+        "action": "evaluate",
+        "server": "dns-ai-cf",
+        "tag": "dns-ai-cf-response",
+        "remove_client_subnet": true,
+        "disable_optimistic_cache": true,
+        "timeout": "5s"
+      },
+      {
+        "rule_set": [
+          "geosite-openai",
+          "geosite-anthropic",
+          "geosite-xai",
+          "geosite-google-gemini"
+        ],
+        "action": "evaluate",
+        "server": "dns-ai-google",
+        "tag": "dns-ai-google-response",
+        "remove_client_subnet": true,
+        "disable_optimistic_cache": true,
+        "timeout": "5s"
+      },
+      {
+        "match_response": "dns-ai-cf-response",
+        "response_rcode": "NOERROR",
+        "action": "respond",
+        "race": true
+      },
+      {
+        "match_response": "dns-ai-google-response",
+        "response_rcode": "NOERROR",
+        "action": "respond",
+        "race": true
+      },
+      {
+        "match_response": "dns-ai-cf-response",
+        "response_rcode": "NXDOMAIN",
+        "action": "respond"
+      },
+      {
+        "match_response": "dns-ai-google-response",
+        "response_rcode": "NXDOMAIN",
+        "action": "respond"
+      },
+      {
+        "rule_set": [
+          "geosite-openai",
+          "geosite-anthropic",
+          "geosite-xai",
+          "geosite-google-gemini"
+        ],
+        "action": "predefined",
+        "rcode": "SERVFAIL"
       },
       {
         "type": "logical",
@@ -513,50 +575,6 @@
         "server": "dns-ali",
         "remove_client_subnet": true,
         "tag": "dns-ali-response",
-        "timeout": "3s"
-      },
-      {
-        "type": "logical",
-        "mode": "or",
-        "rules": [
-          {
-            "rule_set": [
-              "geosite-cn",
-              "geosite-cn-dustin"
-            ]
-          },
-          {
-            "domain_suffix": [
-              ".cn"
-            ]
-          }
-        ],
-        "action": "evaluate",
-        "server": "dns-sh-mobile",
-        "remove_client_subnet": true,
-        "tag": "dns-sh-mobile-response",
-        "timeout": "3s"
-      },
-      {
-        "type": "logical",
-        "mode": "or",
-        "rules": [
-          {
-            "rule_set": [
-              "geosite-cn",
-              "geosite-cn-dustin"
-            ]
-          },
-          {
-            "domain_suffix": [
-              ".cn"
-            ]
-          }
-        ],
-        "action": "evaluate",
-        "server": "dns-sh-telecom",
-        "remove_client_subnet": true,
-        "tag": "dns-sh-telecom-response",
         "timeout": "3s"
       },
       {
@@ -627,44 +645,6 @@
           "geosite-cn",
           "geosite-cn-dustin"
         ],
-        "match_response": "dns-sh-mobile-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
-        "domain_suffix": [
-          ".cn"
-        ],
-        "match_response": "dns-sh-mobile-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
-        "rule_set": [
-          "geosite-cn",
-          "geosite-cn-dustin"
-        ],
-        "match_response": "dns-sh-telecom-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
-        "domain_suffix": [
-          ".cn"
-        ],
-        "match_response": "dns-sh-telecom-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
-        "rule_set": [
-          "geosite-cn",
-          "geosite-cn-dustin"
-        ],
         "match_response": "dns-tencent-response",
         "response_rcode": "NOERROR",
         "action": "respond",
@@ -707,33 +687,13 @@
       },
       {
         "action": "evaluate",
-        "server": "dns-cf-2",
-        "remove_client_subnet": true,
-        "tag": "dns-cf-2-response",
-        "timeout": "5s"
-      },
-      {
-        "action": "evaluate",
         "server": "dns-google-1",
         "remove_client_subnet": true,
         "tag": "dns-google-1-response",
         "timeout": "5s"
       },
       {
-        "action": "evaluate",
-        "server": "dns-google-2",
-        "remove_client_subnet": true,
-        "tag": "dns-google-2-response",
-        "timeout": "5s"
-      },
-      {
         "match_response": "dns-cf-1-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
-        "match_response": "dns-cf-2-response",
         "response_rcode": "NOERROR",
         "action": "respond",
         "race": true
@@ -745,28 +705,12 @@
         "race": true
       },
       {
-        "match_response": "dns-google-2-response",
-        "response_rcode": "NOERROR",
-        "action": "respond",
-        "race": true
-      },
-      {
         "match_response": "dns-cf-1-response",
         "response_rcode": "NXDOMAIN",
         "action": "respond"
       },
       {
-        "match_response": "dns-cf-2-response",
-        "response_rcode": "NXDOMAIN",
-        "action": "respond"
-      },
-      {
         "match_response": "dns-google-1-response",
-        "response_rcode": "NXDOMAIN",
-        "action": "respond"
-      },
-      {
-        "match_response": "dns-google-2-response",
         "response_rcode": "NXDOMAIN",
         "action": "respond"
       },
@@ -790,7 +734,7 @@
       "type": "selector",
       "tag": "GLOBAL",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "漏网之鱼",
         "AI服务",
         "哔哩哔哩",
@@ -801,11 +745,11 @@
         "自建",
         "直连"
       ],
-      "default": "主代理v6.39"
+      "default": "主代理v6.40"
     },
     {
       "type": "selector",
-      "tag": "主代理v6.39",
+      "tag": "主代理v6.40",
       "outbounds": [
         "直连",
         "自建"
@@ -817,7 +761,7 @@
       "tag": "华硕",
       "outbounds": [
         "直连",
-        "主代理v6.39"
+        "主代理v6.40"
       ],
       "default": "直连"
     },
@@ -826,7 +770,7 @@
       "tag": "哔哩哔哩",
       "outbounds": [
         "直连",
-        "主代理v6.39"
+        "主代理v6.40"
       ],
       "default": "直连"
     },
@@ -834,17 +778,17 @@
       "type": "selector",
       "tag": "漏网之鱼",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "直连"
       ],
-      "default": "主代理v6.39"
+      "default": "主代理v6.40"
     },
     {
       "type": "selector",
       "tag": "AI服务",
       "outbounds": [
         "直连",
-        "主代理v6.39",
+        "主代理v6.40",
         "自建"
       ],
       "default": "自建"
@@ -853,16 +797,16 @@
       "type": "selector",
       "tag": "Steam",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "直连"
       ],
-      "default": "主代理v6.39"
+      "default": "主代理v6.40"
     },
     {
       "type": "selector",
       "tag": "游戏下载",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "直连"
       ],
       "default": "直连"
@@ -871,7 +815,7 @@
       "type": "selector",
       "tag": "Microsoft",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "直连"
       ],
       "default": "直连"
@@ -896,7 +840,7 @@
       "type": "selector",
       "tag": "规则集下载",
       "outbounds": [
-        "主代理v6.39",
+        "主代理v6.40",
         "直连",
         "自建"
       ],
@@ -907,10 +851,10 @@
       "tag": "Telegram",
       "outbounds": [
         "直连",
-        "主代理v6.39",
+        "主代理v6.40",
         "自建"
       ],
-      "default": "主代理v6.39"
+      "default": "主代理v6.40"
     }
   ]
 }
