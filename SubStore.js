@@ -1,6 +1,6 @@
-// Android SFA 的 Sub-Store 文件脚本：把组合订阅节点并入 Android sing-box 模板。
-// 输入使用 Release 下载的 Android 严格 JSON config-android.json；不要直接输入 JSONC 注释文件。
-// 输出是完整 Android sing-box 配置，不是单独的节点列表。
+// 本文件自动生成，请修改 substore/entry.js.in 后运行 node scripts/generate-substore.mjs --write。
+// Android（正式版本）的 Sub-Store 文件脚本。输入为 Release 中的严格 JSON config-android.json。
+// 合并组合订阅节点，输出完整配置。平台分流和默认选项由输入模板决定。
 // 本脚本不读取本地文件系统；模板由 Sub-Store 文件脚本上下文通过 $content 或 $files 提供。
 // Sub-Store 文件脚本接口说明：https://sub-store-org.github.io/doc/file/scripts
 
