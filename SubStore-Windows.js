@@ -1,6 +1,6 @@
-// Windows 路线草稿的 Sub-Store 文件脚本：把组合订阅节点并入 Windows sing-box 模板。
-// 输入使用 Release 下载的 Windows 严格 JSON config-windows.json；不要直接输入 JSONC 注释文件。
-// 输出是完整 Windows 配置草稿，不代表已完成 Windows 端专项验证。
+// 本文件自动生成，请修改 substore/entry.js.in 后运行 node scripts/generate-substore.mjs --write。
+// Windows（正式版本）的 Sub-Store 文件脚本。输入为 Release 中的严格 JSON config-windows.json。
+// 合并组合订阅节点，输出完整配置。平台分流和默认选项由输入模板决定。
 // 本脚本不读取本地文件系统；模板由 Sub-Store 文件脚本上下文通过 $content 或 $files 提供。
 // Sub-Store 文件脚本接口说明：https://sub-store-org.github.io/doc/file/scripts
 
@@ -289,7 +289,8 @@ for (const region of regions) {
 }
 
 // 将实际创建的国家组加入可选择的业务策略；规则集下载组保持只含用户指定的三个成员。
-// 已版本化的主代理仍为默认直连，且须收到动态国家组成员。
+// 动态业务组要识别已按 VERSION 重命名的主代理（移动/桌面版本同一格式）。
+// 保持主代理的 default=直连；只追加可选国家组。
 const versionedPrimary = config.outbounds.filter(outbound =>
   typeof outbound?.tag === 'string' &&
   (outbound.tag === '主代理' || /^主代理v[0-9]+\.[0-9]+$/.test(outbound.tag)))
@@ -408,6 +409,7 @@ const retired = tag => typeof tag === 'string' && (tag.startsWith('A-') ||
 if (config.outbounds.some(item => [item.tag, item.default, item.detour, ...(item.outbounds ?? [])].some(retired))) {
   throw new Error('仍有出站引用已停用的 A 服务商，请更新模板或检查 B 与自建节点的 detour')
 }
+// Sub-Store 读取被赋值回 $content 的文本作为本脚本输出。
 const skippedSummary = Object.entries(diagnosticStats.skipped).map(([reason, count]) => `${reason}:${count}`).join(',') || '无'
 const regionSummary = Object.entries(diagnosticStats.regions).map(([region, count]) => `${region}:${count}`).join(',')
 try {
